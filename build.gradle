@@ -1,0 +1,29 @@
+buildscript {
+ repositories { google(); mavenCentral() }
+ dependencies { classpath 'com.android.tools.build:gradle:8.11.0' }
+}
+apply plugin: 'com.android.application'
+def secret = file('private/password.txt')
+android {
+ namespace 'dev.nidhish.signalduel'
+ compileSdk 36
+ defaultConfig { minSdk 26; targetSdk 36; versionCode 1; versionName '1.0.0' }
+ signingConfigs {
+  if(secret.exists()) {
+   upload {
+    storeFile file('private/upload.p12')
+    storePassword secret.text.trim()
+    keyAlias 'upload'
+    keyPassword secret.text.trim()
+   }
+  }
+ }
+ buildTypes { release { if(secret.exists()) signingConfig signingConfigs.upload } }
+ sourceSets.main.assets.srcDir(layout.buildDirectory.dir('web'))
+}
+tasks.register('webAssets',Sync){
+ from 'index.html'
+ into layout.buildDirectory.dir('web')
+}
+preBuild.dependsOn webAssets
+repositories { google(); mavenCentral() }

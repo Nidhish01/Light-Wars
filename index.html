@@ -1,0 +1,168 @@
+<!doctype html><html lang=en><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Signal Duel</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#091218;color:white;font: bold 15px system-ui;touch-action:manipulation}
+video,canvas,section{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
+section{overflow:auto;background:radial-gradient(ellipse at 75% 20%,#14536188,transparent 55%),linear-gradient(155deg,#06101566,#050c12f5);padding:5vh 6vw}
+main{max-width:420px;margin:auto}h1{font:italic 1000 clamp(55px,16vw,94px)/.84 system-ui;letter-spacing:-.075em;margin:32px 0}
+b,small{color:#bcff46}small{letter-spacing:3px}p{color:#c3d4de;font-weight:500;line-height:1.5}
+button,input{font:inherit;color:white;background:#172932;border:1px solid #45606c;padding:16px;border-radius:12px;margin:5px 0;width:100%;touch-action:none}
+button{cursor:pointer}button:active{transform:scale(.96)}.lime{background:#bcff46;color:#102009;border:none}
+.row{display:flex;gap:8px}input{min-width:0}#hud{position:fixed;inset:auto 5vw 4vh;pointer-events:none}
+#hud button{pointer-events:auto;width:auto}#fire{float:right;height:94px;width:94px!important;border-radius:50%;box-shadow:0 0 0 5px #bcff4644}
+#exit{position:fixed;right:10px;top:58px;padding:9px}
+</style>
+<video muted autoplay playsinline></video><canvas></canvas>
+<div id=hud hidden><button id=exit>Exit</button><button id=fire class=lime>FIRE</button><button id=reload>Reload</button></div>
+<section><main><small>◈ &nbsp; OPTICAL ARENA &nbsp; / &nbsp; 01</small>
+<h1>SIGNAL<br><b>DUEL</b></h1>
+<p id=notice>Take down drones in 45 seconds. Tap a drone to shoot or use FIRE for the center sight.</p>
+<button class=lime id=solo>Drone run &nbsp; ↗</button>
+<p>Two phones · Same Wi-Fi · 60 seconds<br>Host wears bright red. Guest wears bright blue. Aim at the other player's color and press FIRE. Three hits score a point.</p>
+<button id=host>Host a duel · Red</button>
+<input hidden id=ip aria-label="Host Wi-Fi address" placeholder="Host Wi-Fi address" inputmode=decimal><div class=row><input aria-label="Room code" placeholder="Room code" inputmode=numeric maxlength=6><button id=join>Join · Blue</button></div>
+<p>Use a clear play area. Keep your eyes on your surroundings. Camera frames stay on your device.</p>
+<details><summary>Privacy</summary><p>Camera frames are processed on this phone only. No recordings, analytics or ads. During a duel the phones exchange local network addresses, temporary room credentials, shot results and match scores over unencrypted Wi-Fi. Use a trusted network. Match state is held in memory only.</p></details></main></section>
+<script>
+const $=s=>document.querySelector(s), c=$('canvas'),g=c.getContext('2d'),video=$('video'),menu=$('section')
+const sample=document.createElement('canvas').getContext('2d',{willReadFrequently:true})
+let w,h,mode='',state={},start,score,ammo,next,loading,drones=[],flash=0,msg='',session=0,poll,yaw=0,pitch=0,base
+const native=typeof Arena!=='undefined'
+$('#ip').hidden=!native
+let serial=0
+const pending=new Map()
+function receive(id,value){
+ const complete=pending.get(id)
+ pending.delete(id)
+ if(complete)complete(JSON.parse(value))
+}
+function localMatch(body){
+ return new Promise(resolve=>{
+  const id=++serial
+  pending.set(id,resolve)
+  Arena.send(id,body)
+ })
+}
+function resize(){w=c.width=innerWidth;h=c.height=innerHeight}
+resize();onresize=resize
+addEventListener('deviceorientation',e=>{
+ if(e.alpha==null||!mode)return
+ base??=e
+ yaw=((e.alpha-base.alpha+540)%360-180)*w/65
+ pitch=(e.beta-base.beta)*h/80
+})
+function finish(message){
+ if(native)Arena.leave()
+ start=0;session++;clearTimeout(poll);mode='';state={}
+ video.srcObject?.getTracks().forEach(t=>t.stop());video.srcObject=null
+ menu.hidden=false;$('#hud').hidden=true;$('#notice').textContent=message
+}
+async function request(action,hit){
+ const id=session
+ try{
+ const body=JSON.stringify({action,hit,code:state.code||$('input[aria-label="Room code"]').value.trim(),ip:$('#ip').value,token:state.token})
+ const data=native?await localMatch(body):await (await fetch('/match',{method:'POST',headers:{'Content-Type':'application/json'},body,signal:AbortSignal.timeout(4500)})).json()
+ if(id!==session)return
+ if(data.error)throw Error(data.error)
+ if(data.elapsed>=60000)return finish((data.score===data.rival?'Draw':data.score>data.rival?'Victory':'Defeat')+' · '+data.score+' / '+data.rival)
+ if(action!=='fire'){
+ state=data;poll=setTimeout(()=>request('sync'),180)
+ }
+ }catch(e){if(id===session)finish(e.message)}
+}
+async function begin(action){
+ if(mode)return
+ mode=action;menu.hidden=true;$('#hud').hidden=false
+ const id=++session
+ try{
+ const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false})
+ if(id!==session){stream.getTracks().forEach(t=>t.stop());return}
+ video.srcObject=stream;await video.play()
+ }catch{
+ if(id!==session)return
+ if(action!=='solo')return finish(native?'Allow camera access in Android settings to play a duel.':'Duel needs camera access. Open over HTTPS and allow the rear camera.')
+ }
+ if(id!==session)return
+ start=performance.now();score=next=loading=flash=0;ammo=10;base=null;yaw=pitch=0
+ drones=Array.from({length:4},(_,i)=>({i,until:0}))
+ if(action!=='solo')request(action)
+}
+function target(){
+ if(!video.videoWidth)return false
+ const size=Math.min(video.videoWidth/w,video.videoHeight/h)*44
+ sample.drawImage(video,(video.videoWidth-size)/2,(video.videoHeight-size)/2,size,size,12,12,24,24)
+ const a=sample.getImageData(12,12,24,24).data
+ let count=0
+ for(let i=0;i<a.length;i+=4){
+ const primary=a[i+(state.side?0:2)]
+ if(primary>75&&primary>1.32*Math.max(a[i+1],a[i+(state.side?2:0)]))count++
+ }
+ return count>125
+}
+function reload(){if(!loading&&ammo<10)loading=performance.now()+1100}
+function shoot(x,y){
+ const t=performance.now()
+ if(!mode||!start||t<next||loading||state.down)return
+ if(mode!=='solo'&&!(state.elapsed>=0&&state.elapsed!==null))return
+ next=t+240;flash=t+200;ammo--;msg='MISS'
+ if(mode==='solo'){
+ const d=drones.find(d=>t>d.until&&Math.hypot(d.x-x,d.y-y)<40)
+ if(d){d.until=t+700;score++;msg='+1'}
+ }else{
+ const hit=target();request('fire',hit);if(hit)msg='LOCK'
+ }
+ if(!ammo)reload()
+}
+$('#solo').onclick=()=>begin('solo')
+$('#host').onclick=()=>begin('create')
+$('#join').onclick=()=>begin('join')
+$('#exit').onclick=()=>{start=0;finish('Pick a mode to play again.')}
+$('#reload').onclick=reload
+$('#fire').onpointerdown=()=>shoot(w/2,h/2)
+c.onpointerdown=e=>{if(mode==='solo')shoot(e.clientX,e.clientY)}
+onkeydown=e=>{if(e.code==='Space'&&menu.hidden){e.preventDefault();shoot(w/2,h/2)}}
+function label(str,y,color='white'){
+ g.font='bold 17px monospace';g.textAlign='center';g.fillStyle=color;g.shadowColor='black';g.shadowBlur=5;g.fillText(str,w/2,y,w-18);g.shadowBlur=0
+}
+function ring(x,y,r,color){
+ g.strokeStyle=color;g.lineWidth=3;g.beginPath();g.arc(x,y,r,0,7);g.stroke()
+}
+function frame(t){
+ requestAnimationFrame(frame);g.clearRect(0,0,w,h)
+ if(!video.srcObject){
+ g.fillStyle='#16303b'
+ for(let x=0;x<w;x+=32)for(let y=0;y<h;y+=32)g.fillRect(x,y,2,2)
+ }
+ if(!mode)return
+ if(!start)return label('Connecting…',h/2)
+ if(loading&&t>=loading){ammo=10;loading=0}
+ const solo=mode==='solo',s=(t-start)/1000
+ if(solo&&s>=45)return finish('Drone run complete · '+score+' tags')
+ g.fillStyle='#041018cb';g.fillRect(0,0,w,55)
+ if(solo){
+ label('TAGS '+score+'    '+Math.ceil(45-s)+'s    '+ammo+'/10',34)
+ for(const d of drones){
+ if(t<d.until)continue
+ const i=d.i,u=s*(.8+i*.14)+i*2
+ const wrap=(a,b)=>(a%b+b)%b
+ const x=d.x=40+wrap((.5+.43*Math.sin(u))*(w-80)+yaw,w-80)
+ const y=d.y=88+wrap((.13+i*.24+.09*Math.cos(2*u))*(h-215)+pitch,h-215)
+ g.save();g.translate(x,y);g.rotate(.24*Math.cos(u))
+ g.fillStyle='#081421';g.fillRect(-32,-7,64,14)
+ for(const a of [-26,26])ring(a,0,10,'#65eafa')
+ g.fillStyle='#ff554b';g.fillRect(-11,-11,22,22);ring(0,0,16,'white');g.restore()
+ }
+ }else if(state.elapsed==null||state.elapsed<0){
+ if(state.ip&&state.elapsed==null)label('Host IP  '+state.ip,h/2-40,'#bcff46')
+ return label(!state.code?'Connecting…':state.elapsed==null?'ROOM  '+state.code+' · Waiting': 'Ready in '+Math.ceil(-state.elapsed/1000),h/2)
+ }else{
+ label(state.score+'–'+state.rival+'   '+Math.ceil(60-state.elapsed/1000)+'s   HP '+state.hp+'   '+ammo+'/10',34)
+ if(state.down)return label('Respawn '+Math.ceil(state.down/1000),h/2)
+ }
+ ring(w/2,h/2,23,t<flash?'#ff7356':'#bcff46');ring(w/2,h/2,2,'white')
+ if(loading||t<flash)label(loading?'RELOADING':msg,h/2+57)
+}
+requestAnimationFrame(frame)
+</script></html>
+

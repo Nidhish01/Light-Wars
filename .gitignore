@@ -1,0 +1,10 @@
+*.pem
+node_modules/
+.gradle/
+build/
+local.properties
+private/
+*.jks
+*.p12
+dist/
+*.log
